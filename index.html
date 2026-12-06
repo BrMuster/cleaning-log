@@ -730,6 +730,7 @@ const FB_VERSION = "11.0.2";
 const KEY = "lotbookData";
 const DUE_DAYS = 14;
 let DATA = { cars: [], cleanings: [], savedAt: "" }, canSave = true, CLOUD = null, PHOTOS = {};
+let LOADED = {};   // which shared lists have arrived; until cars AND cleanings are both here the page can't tell which cars are due
 let LOCAL = null;   // a list saved in this browser before; once signed in it can be added to the shared list
 try { const s = localStorage.getItem(KEY); if (s) { const d = JSON.parse(s); if (Array.isArray(d.cars) && Array.isArray(d.cleanings)) LOCAL = d; } } catch (e) { canSave = false; }
 if (!FIREBASE_CONFIG && LOCAL) DATA = LOCAL;
@@ -857,8 +858,14 @@ function showTab(id) {
 TABS.forEach(b => b.onclick = () => showTab(b.dataset.tab));
 
 /* ---------- drawing the page ---------- */
+const waiting = () => CLOUD && CLOUD.user && !(LOADED.cars && LOADED.cleanings);
 function render() {
   renderNotes();
+  if (waiting()) {   // cars without their cleanings would all look due, so show nothing until both are in
+    $("summary").innerHTML = `<span>Loading the list…</span>`;
+    $("cars").innerHTML = `<div class="empty">Loading the cars and their cleanings…</div>`;
+    return;
+  }
   const due = DATA.cars.filter(needsClean).length;
   $("summary").innerHTML = `<span><b>${DATA.cars.length}</b> cars</span><span><b>${due}</b> to clean</span>`;
   setTabLabel("todo", `To clean (${due})`); setTabLabel("done", `Done (${DATA.cars.length - due})`);
@@ -1126,13 +1133,13 @@ async function startCloud() {
 }
 function signedOut() {
   unsubs.forEach(f => f()); unsubs = []; CLOUD.user = null;
-  DATA = { cars: [], cleanings: [], savedAt: "" }; PHOTOS = {}; NOTES = []; notesMsg = ""; closeDlg(); render(); showAcct();
+  DATA = { cars: [], cleanings: [], savedAt: "" }; PHOTOS = {}; NOTES = []; LOADED = {}; notesMsg = ""; closeDlg(); render(); showAcct();
   lock(true, "Sign in", "Sign in to see the cleaning list.", true);
 }
 function signedIn(user) {
   CLOUD.user = user; showAcct(); lock(false);
   const { F, db } = CLOUD;
-  const listen = (col, take) => F.onSnapshot(F.collection(db, col), snap => { take(snap.docs); redraw(); }, err => {
+  const listen = (col, take) => F.onSnapshot(F.collection(db, col), snap => { take(snap.docs); LOADED[col] = true; redraw(); }, err => {
     if (err.code !== "permission-denied") return toast("Lost the connection to the shared list: " + err.message);
     lock(true, "Not allowed yet", `<p><b>${esc(user.email)}</b> is signed in, but this account isn't on the list of people allowed to see the cars. Ask the owner to add it.</p><div class="bar"><button type="button" id="gOut">Sign out</button></div>`, false);
     $("gOut").onclick = () => CLOUD.U.signOut(CLOUD.auth);
